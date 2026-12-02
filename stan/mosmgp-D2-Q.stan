@@ -53,73 +53,73 @@ functions {
 }
 
 data {
- int<lower=1> Q; // no. spectral components
-  int<lower=1> N1;
-  int<lower=1> N2;
+  int<lower=1> Q; // no. spectral components
+  int<lower=1> N1; // no. obs in Band 1
+  int<lower=1> N2; // no. obs in Band 1
   vector[N1] t1;
   vector[N2] t2;
   vector[N1] y1;
   vector[N2] y2;
-  vector<lower=0>[N1] y1_se;
+  vector<lower=0>[N1] y1_se; // given observational noise at each point
   vector<lower=0>[N2] y2_se;
 
-  real<lower=0> ell_min; // min. envelope width
-  real<lower=ell_min> ell_max; // max. envelope width
-  real<lower=0> ell_alpha; // inverse-gamma shape
-  real<lower=0> ell_beta;  // inverse-gamma scale
-  real<lower=0> signal_sd_scale; // lognormal scale for each band's total signal sd
-  real<lower=0> dir_conc; // Dirichlet concentration (< 1 shrinks components)
-  real<lower=0> mu_scale; // prior scale for frequencies (radians/unit time)
+  real<lower=0> ell_min;         // min coherence length (~ sampling spacing)
+  real<lower=ell_min> ell_max;   // max coherence length (~ data duration)
+  real<lower=0> ell_alpha;       // inv-gamma shape
+  real<lower=0> ell_beta;        // inv-gamma scale
+  real<lower=0> signal_sd_scale; // lognormal scale
+  real<lower=0> dir_conc;        // Dirichlet concentration (< 1 shrinks components)
+  real<lower=0> mu_scale;        // normal scale (radians per unit time)
   real<lower=0> theta_max;
   real<lower=0> theta_scale;
+  real<lower=0> noise_prior_sd;  // half-normal scale
 }
 
 transformed data {
   int M = N1 + N2;
   vector[M] y = append_row(y1, y2);
-  vector[M] y_se = append_row(y1_se, y2_se);
+  vector[M] y_se = append_row(y1_se, y2_se); // known observational noise
   vector[M] zero = rep_vector(0, M);
   real epsilon = 1e-6;
 }
 
 parameters {
-  vector<lower=0>[2] signal_sd; // total signal sd per band
-  array[2] simplex[Q] s; // variance share of each component
-  positive_ordered[Q] mu1; // band 1 spectral means (ordered)
-  vector<lower=0>[Q] mu2;
-  matrix<lower=ell_min, upper=ell_max>[Q, 2] ell; // envelope widths
-  vector<lower=-theta_max, upper=theta_max>[Q] theta2;
-  vector<lower=-pi(), upper=pi()>[Q] phi2; // phase of band 2 relative to 1
+  vector<lower=0>[2] signal_sd;                         // total signal sd per band
+  vector<lower=0>[2] noise_sd;                          // extra white-noise sd per band
+  array[2] simplex[Q] s;                                // variance shares of band 1 and band 2
+  positive_ordered[Q] mu1;                              // band 1 spectral means (ordered)
+  vector<lower=0>[Q] mu2;                               // band 2 spectral means
+  matrix<lower=ell_min, upper=ell_max>[Q, 2] ell;       // coherence lengths
+  vector<lower=-theta_max, upper=theta_max> [Q] theta2; // delay of band 2 relative to 1
+  vector<lower=-pi(), upper=pi()>[Q] phi2;              // phase of band 2 relative to 1
 }
 
 transformed parameters {
-  matrix[Q, 2] Sigma = inv_square(ell); // spectral variances
+  matrix[Q, 2] Sigma = inv_square(ell);                 // spectral variances
   matrix[Q, 2] mu = append_col(mu1, mu2);
   matrix[Q, 2] theta = append_col(rep_vector(0, Q), theta2);
   matrix[Q, 2] phi = append_col(rep_vector(0, Q), phi2);
-  matrix[Q, 2] v; // variance of component q in band i
-  matrix[Q, 2] w;
+  matrix[Q, 2] v;                                       // variance of component q in band i
+  matrix[Q, 2] w;                                       // derived from v
 
   for (i in 1:2) {
     for (q in 1:Q) {
-      v[q, i] = square(signal_sd[i]) * s[i][q]; // simplex s
-      w[q, i] = sqrt(v[q, i] / sqrt(2 * pi() * Sigma[q, i])); // derived from v
+      v[q, i] = square(signal_sd[i]) * s[i][q];
+      w[q, i] = sqrt(v[q, i] / sqrt(2 * pi() * Sigma[q, i]));
     }
   }
 }
 
 model {
-  signal_sd ~ lognormal(0, signal_sd_scale); // data standardised, centred on 1
-
-  for (i in 1:2) {
+  signal_sd ~ lognormal(0, signal_sd_scale);            // data standardised: centred on 1
+  for (i in 1:2)
     s[i] ~ dirichlet(rep_vector(dir_conc, Q));
-  }
-
   mu1 ~ normal(0, mu_scale);
   mu2 ~ normal(0, mu_scale);
-  to_vector(ell) ~ inv_gamma(ell_alpha, ell_beta); // truncated to [ell_min, ell_max]
+  to_vector(ell) ~ inv_gamma(ell_alpha, ell_beta);      // truncated to [ell_min, ell_max]
   theta2 ~ normal(0, theta_scale);
-  phi2 ~ uniform(-pi(), pi());
+  noise_sd ~ normal(0, noise_prior_sd);                 // half-normal via the lower bound
+  // phi2: uniform on (-pi, pi) implied by bounds
 
   // Per-component kernel parameters for each distinct channel pair
   matrix[Q, 5] p11 = pair_pars(1, 1, w, mu, Sigma, theta, phi);
@@ -152,9 +152,12 @@ model {
       K[N1 + m, n] = k;
     }
   }
-
-  K = add_diag(K, square(y_se));
-  K = add_diag(K, epsilon);
+  // Observation variance on the diagonal: known per-point variance plus the fitted
+  // extra noise variance of each band, and a small jitter
+  vector[M] noise_var = square(y_se)
+    + append_row(rep_vector(square(noise_sd[1]), N1), rep_vector(square(noise_sd[2]), N2));
+  for (n in 1:M)
+    K[n, n] += noise_var[n] + epsilon;
 
   y ~ multi_normal_cholesky(zero, cholesky_decompose(K));
 }
