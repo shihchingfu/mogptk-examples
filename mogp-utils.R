@@ -210,7 +210,7 @@ pred_D2_Q1_draw <- function(
     cbind(Kxx11, Kxx12),
     cbind(t(Kxx12), Kxx22)
   )
-  Kxx <- (Kxx + t(Kxx)) / 2 + diag(c(y1_se, y2_se) + jitter)
+  Kxx <- (Kxx + t(Kxx)) / 2 + diag(c(y1_se, y2_se)^2 + jitter)
 
   # Test-train cross-covariance: rows [f1*; f2*], columns [y1; y2]
   Kstar11 <- Kmat_ij_D2_Q1(ts1, t1, 1, 1, params)
@@ -463,8 +463,8 @@ pred_D2_Q_draw <- function(
     cbind(t(Kxx12), Kxx22)
   )
   Kxx <- (Kxx + t(Kxx)) / 2 +
-    diag(c(y1_se, y2_se) + jitter) +
-    diag( rep(noise_sd, c(N1, N2)) )
+    diag(c(y1_se, y2_se)^2 + jitter) +
+    diag( rep(noise_sd^2, c(N1, N2)) )
 
   # Test-train cross-covariance: rows [f1*; f2*], columns [y1; y2]
   Kstar11 <- Kmat_ij_D2_Q(ts1, t1, 1, 1, params)
