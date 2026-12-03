@@ -43,12 +43,12 @@ output <- sim_D2_Q(
   masked_pct = pct_missing,
   Q = Q,
   params = list(
-    w = rbind(c(1.4, 1.3),
-              c(0.13, 0.12)),
+    w = rbind(c(1.15, 1.10),
+              c(0.26, 0.24)),
     mu = rbind(c(2.0, 2.05), # radians/unit time
-               c(20, 20.5)),
-    Sigma = rbind(c(0.04, 0.05),
-                  c(4, 4.5)),
+               c(6, 6.1)),
+    Sigma = rbind(c(0.09, 0.10),
+                  c(0.50, 0.55)),
     theta = rbind(c(0, -0.1), # Band 2 delayed by 0.1
                   c(0, -0.1)),
     phi = rbind(c(0, 0),
@@ -81,10 +81,8 @@ summary(output_df)
 ```
 
 ```{r}
-
+output_params
 ```
-
-
 
 ```{r}
 output_filename_stub <- glue("D{D}-Q{Q}-seed{output_params$seed[1]}-n{n_points_per_band*D}-mnar{pct_missing}-noise{noise_sigma}")
