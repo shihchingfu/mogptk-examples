@@ -112,52 +112,56 @@ transformed parameters {
 
 model {
   signal_sd ~ lognormal(0, signal_sd_scale);            // data standardised: centred on 1
+  noise_sd ~ normal(0, noise_prior_sd);                 // half-normal via the lower bound
+
   for (i in 1:2)
     s[i] ~ dirichlet(rep_vector(dir_conc, Q));
+  
   mu1 ~ normal(0, mu_scale);
   mu2 ~ normal(0, mu_scale);
   to_vector(ell) ~ inv_gamma(ell_alpha, ell_beta);      // truncated to [ell_min, ell_max]
   theta2 ~ normal(0, theta_scale);
-  noise_sd ~ normal(0, noise_prior_sd);                 // half-normal via the lower bound
-  // phi2: uniform on (-pi, pi) implied by bounds
+  phi2 ~ uniform(-pi(), pi());
 
-  // Per-component kernel parameters for each distinct channel pair
-  matrix[Q, 5] p11 = pair_pars(1, 1, w, mu, Sigma, theta, phi);
-  matrix[Q, 5] p22 = pair_pars(2, 2, w, mu, Sigma, theta, phi);
-  matrix[Q, 5] p12 = pair_pars(1, 2, w, mu, Sigma, theta, phi);
+  {
+    // Per-component kernel parameters for each distinct channel pair
+    matrix[Q, 5] p11 = pair_pars(1, 1, w, mu, Sigma, theta, phi);
+    matrix[Q, 5] p22 = pair_pars(2, 2, w, mu, Sigma, theta, phi);
+    matrix[Q, 5] p12 = pair_pars(1, 2, w, mu, Sigma, theta, phi);
 
-  matrix[M, M] K;
+    matrix[M, M] K;
 
-  // Block K11 (N1 x N1), symmetric
-  for (n in 1:N1) {
-    for (m in n:N1) {
-      real k = mosm_k(t1[n] - t1[m], p11);
-      K[n, m] = k;
-      K[m, n] = k;
+    // Block K11 (N1 x N1), symmetric
+    for (n in 1:N1) {
+      for (m in n:N1) {
+        real k = mosm_k(t1[n] - t1[m], p11);
+        K[n, m] = k;
+        K[m, n] = k;
+      }
     }
-  }
-  // Block K22 (N2 x N2), symmetric
-  for (n in 1:N2) {
-    for (m in n:N2) {
-      real k = mosm_k(t2[n] - t2[m], p22);
-      K[N1 + n, N1 + m] = k;
-      K[N1 + m, N1 + n] = k;
+    // Block K22 (N2 x N2), symmetric
+    for (n in 1:N2) {
+      for (m in n:N2) {
+        real k = mosm_k(t2[n] - t2[m], p22);
+        K[N1 + n, N1 + m] = k;
+        K[N1 + m, N1 + n] = k;
+      }
     }
-  }
-  // Cross-block K12 (N1 x N2) and its transpose K21
-  for (n in 1:N1) {
-    for (m in 1:N2) {
-      real k = mosm_k(t1[n] - t2[m], p12);
-      K[n, N1 + m] = k;
-      K[N1 + m, n] = k;
+    // Cross-block K12 (N1 x N2) and its transpose K21
+    for (n in 1:N1) {
+      for (m in 1:N2) {
+        real k = mosm_k(t1[n] - t2[m], p12);
+        K[n, N1 + m] = k;
+        K[N1 + m, n] = k;
+      }
     }
-  }
-  // Observation variance on the diagonal: known per-point variance plus the fitted
-  // extra noise variance of each band, and a small jitter
-  vector[M] noise_var = square(y_se)
-    + append_row(rep_vector(square(noise_sd[1]), N1), rep_vector(square(noise_sd[2]), N2));
-  for (n in 1:M)
-    K[n, n] += noise_var[n] + epsilon;
 
-  y ~ multi_normal_cholesky(zero, cholesky_decompose(K));
+    // Per-point variance plus the fitted noise variance of each band plus jitter
+  
+    K = add_diag(K, square(y_se));
+    K = add_diag(K, append_row(rep_vector(square(noise_sd[1]), N1), rep_vector(square(noise_sd[2]), N2)));
+    K = add_diag(K, epsilon);
+
+    y ~ multi_normal_cholesky(zero, cholesky_decompose(K));
+  }
 }
